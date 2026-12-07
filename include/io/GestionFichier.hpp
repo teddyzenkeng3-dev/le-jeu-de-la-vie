@@ -14,6 +14,7 @@ class GestionFichier {
 public:
     static Grille chargerGrille(const std::string& chemin);
     static std::string creerDossierSortie(const std::string& cheminEntree);
+    static void sauvegarderGrille(const Grille& grille, const std::string& cheminFichier);
     static void sauvegarderIteration(const Grille& grille,
         const std::string& dossierSortie,
         int iteration);

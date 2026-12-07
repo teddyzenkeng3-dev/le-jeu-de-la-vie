@@ -115,19 +115,19 @@ std::string GestionFichier::creerDossierSortie(const std::string& cheminEntree) 
     return dossier.string();
 }
 
-void GestionFichier::sauvegarderIteration(const Grille& grille,
-    const std::string& dossierSortie,
-    int iteration) {
-    if (iteration < 0) {
-        throw std::runtime_error("Le numéro d'itération ne peut pas être négatif.");
+void GestionFichier::sauvegarderGrille(const Grille& grille, const std::string& cheminFichier) {
+    const fs::path chemin(cheminFichier);
+    if (chemin.has_parent_path()) {
+        std::error_code ec;
+        fs::create_directories(chemin.parent_path(), ec);
+        if (ec) {
+            throw std::runtime_error("Impossible de créer le dossier parent pour : " + cheminFichier);
+        }
     }
 
-    const fs::path cheminFichier =
-        fs::path(dossierSortie) / ("iteration_" + std::to_string(iteration) + ".txt");
-
-    std::ofstream fichier(cheminFichier);
+    std::ofstream fichier(chemin);
     if (!fichier.is_open()) {
-        throw std::runtime_error("Impossible de créer le fichier de sortie : " + cheminFichier.string());
+        throw std::runtime_error("Impossible de créer le fichier : " + cheminFichier);
     }
 
     const int lignes = grille.getLignes();
@@ -145,6 +145,18 @@ void GestionFichier::sauvegarderIteration(const Grille& grille,
     }
 
     if (!fichier) {
-        throw std::runtime_error("Erreur lors de l'écriture dans le fichier : " + cheminFichier.string());
+        throw std::runtime_error("Erreur lors de l'écriture dans le fichier : " + cheminFichier);
     }
+}
+
+void GestionFichier::sauvegarderIteration(const Grille& grille,
+    const std::string& dossierSortie,
+    int iteration) {
+    if (iteration < 0) {
+        throw std::runtime_error("Le numéro d'itération ne peut pas être négatif.");
+    }
+
+    const fs::path cheminFichier =
+        fs::path(dossierSortie) / ("iteration_" + std::to_string(iteration) + ".txt");
+    sauvegarderGrille(grille, cheminFichier.string());
 }
