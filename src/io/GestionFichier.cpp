@@ -10,6 +10,7 @@
 namespace fs = std::filesystem;
 
 namespace {
+    // Plafonds pour empêcher un fichier malformé de provoquer une allocation mémoire excessive
     constexpr int MAX_DIMENSION = 10000;
     constexpr long long MAX_CELLULES = 1000000;
 } // namespace
@@ -26,6 +27,7 @@ Grille GestionFichier::chargerGrille(const std::string& chemin) {
         throw std::runtime_error("Dimensions invalides dans le fichier : " + chemin);
     }
 
+    // Cast en long long avant la multiplication pour éviter un débordement d'entier (overflow)
     const long long nbCellules =
         static_cast<long long>(lignes) * static_cast<long long>(colonnes);
     if (lignes > MAX_DIMENSION || colonnes > MAX_DIMENSION || nbCellules > MAX_CELLULES) {
@@ -54,7 +56,7 @@ Grille GestionFichier::chargerGrille(const std::string& chemin) {
         }
     }
 
-    // Vérifie qu'il ne reste pas de données parasites après la grille
+    // Vérifie qu'il ne reste pas de données parasites après les lignes * colonnes valeurs attendues
     std::string surplus;
     if (fichier >> surplus) {
         throw std::runtime_error("Données supplémentaires inattendues à la fin du fichier : " + chemin);
@@ -63,6 +65,7 @@ Grille GestionFichier::chargerGrille(const std::string& chemin) {
     return grille;
 }
 
+// Crée le dossier <nom_entree>_out et purge les anciens fichiers iteration_*.txt s'il existe déjà
 std::string GestionFichier::creerDossierSortie(const std::string& cheminEntree) {
     const fs::path chemin(cheminEntree);
     const std::string nomBase = chemin.stem().string();
@@ -72,6 +75,7 @@ std::string GestionFichier::creerDossierSortie(const std::string& cheminEntree) 
 
     const fs::path dossier = chemin.parent_path() / (nomBase + "_out");
 
+    // Utilisation de std::error_code pour gérer les erreurs filesystem avec nos propres exceptions
     std::error_code ec;
     const bool existe = fs::exists(dossier, ec);
     if (ec) {
@@ -83,7 +87,7 @@ std::string GestionFichier::creerDossierSortie(const std::string& cheminEntree) 
             throw std::runtime_error("Le chemin de sortie existe déjà mais n'est pas un dossier : " + dossier.string());
         }
 
-        // Collecte puis supprime les anciens fichiers iteration_*.txt
+        // On collecte d'abord les chemins avant de supprimer pour ne pas invalider directory_iterator
         std::vector<fs::path> anciensFichiers;
         for (const auto& entree : fs::directory_iterator(dossier, ec)) {
             std::error_code ecEntree;

@@ -8,6 +8,7 @@ Grille::Grille(int nbLignes, int nbColonnes)
     if (lignes <= 0 || colonnes <= 0) {
         throw std::invalid_argument("Les dimensions de la grille doivent être strictement positives.");
     }
+    // Toutes les cellules partagent l'instance unique d'EtatMort au départ (pattern Flyweight)
     cellules.assign(lignes, std::vector<Cellule>(colonnes, Cellule(EtatMort::instance())));
 }
 
@@ -35,6 +36,7 @@ void Grille::setCellule(int ligne, int col, std::shared_ptr<const EtatCellule> e
     cellules[ligne][col].setEtat(std::move(etat));
 }
 
+// Parcourt les 8 cases adjacentes en ignorant les voisins hors limites (bords fermés, non toriques)
 int Grille::compterVoisinsVivants(int ligne, int col) const {
     verifierCoordonnees(ligne, col);
     int nbVoisins = 0;
@@ -57,6 +59,8 @@ int Grille::compterVoisinsVivants(int ligne, int col) const {
     return nbVoisins;
 }
 
+// Calcule la génération t+1 dans une nouvelle grille pour garantir une mise à jour simultanée
+// (modifier la grille en place fausserait le comptage des voisins des cellules suivantes)
 Grille Grille::calculerGenerationSuivante(const Regle& regle) const {
     Grille suivante(lignes, colonnes);
 

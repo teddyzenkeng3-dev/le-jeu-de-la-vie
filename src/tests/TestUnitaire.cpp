@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -12,13 +13,14 @@
 #include "metier/EtatMort.hpp"
 #include "metier/EtatVivant.hpp"
 #include "metier/RegleConway.hpp"
-#include <memory>
 #include "orchestration/Jeu.hpp"
 #include "presentation/InterfaceAffichage.hpp"
 
 namespace fs = std::filesystem;
 
 namespace {
+    // Structure RAII : crée un dossier temporaire isolé pour les tests I/O
+    // et le supprime automatiquement à la sortie du bloc (même en cas d'exception)
     struct DossierTemporaire {
         fs::path chemin;
 
@@ -37,6 +39,7 @@ namespace {
         DossierTemporaire& operator=(const DossierTemporaire&) = delete;
     };
 
+    // Helper pour construire rapidement une grille à partir des coordonnées (ligne, col) vivantes
     Grille construireGrille(int lignes,
         int colonnes,
         const std::vector<std::pair<int, int>>& cellulesVivantes) {
@@ -47,7 +50,7 @@ namespace {
         return g;
     }
 
-    // Ne court-circuite pas : affiche chaque sous-cas défaillant
+    // Permet d'évaluer tous les cas d'un même test sans s'arrêter dès la première erreur
     void verifierDetail(bool condition, const char* description, bool& ok) {
         if (!condition) {
             std::cerr << "  -> [DETAIL ECHEC] " << description << '\n';
@@ -69,12 +72,14 @@ namespace {
         }
     }
 
+    // Le mode binaire empêche Windows de convertir '\n' en '\r\n' lors des tests de formatage
     void ecrireFichier(const fs::path& chemin, const std::string& contenu, bool binaire = false) {
         const auto mode = binaire ? (std::ios::out | std::ios::binary) : std::ios::out;
         std::ofstream f(chemin, mode);
         f << contenu;
     }
 
+    // Vérifie qu'un fichier corrompu ou inexistant déclenche bien une std::runtime_error
     bool verifierExceptionChargement(const fs::path& chemin, const char* description, bool& ok) {
         try {
             (void)GestionFichier::chargerGrille(chemin.string());
@@ -87,6 +92,7 @@ namespace {
         }
     }
 
+    // Teste exhaustivement les transitions de Conway (sous-population, survie, naissance, surpopulation)
     bool testerRegleConway(const Regle& regle) {
         const Cellule morte(EtatMort::instance());
         const Cellule vivante(EtatVivant::instance());
@@ -108,6 +114,7 @@ namespace {
         return ok;
     }
 
+    // Vérifie les préconditions du modèle (pointeur nul, dimensions invalides, hors bornes, bords)
     bool testerGrilleEtExceptions(const Regle& regle) {
         bool ok = true;
 
@@ -180,6 +187,7 @@ namespace {
         return ok;
     }
 
+    // Valide la persistance sur disque (écriture/lecture, fins de ligne Windows, fichiers malformés)
     bool testerGestionFichier() {
         bool ok = true;
         try {
@@ -243,138 +251,141 @@ namespace {
         }
         return ok;
     }
-} // namespace
-// Faux affichage (Mock) : implémente InterfaceAffichage sans console ni SFML
-// pour enregistrer exactement les appels effectués par Jeu::lancer().
-class FauxAffichage : public InterfaceAffichage {
-private:
-    std::vector<int> iterationsAffichees;
-    int nbAttentes = 0;
-    int arretApresAttentes = -1; // -1 : reste toujours actif
-    bool actif = true;
 
-public:
-    explicit FauxAffichage(int arretApres = -1) : arretApresAttentes(arretApres) {}
+    // Doublure de test (Mock) : simule InterfaceAffichage sans ouvrir de fenêtre SFML
+    // ni polluer le terminal, tout en enregistrant l'historique des appels de Jeu::lancer()
+    class FauxAffichage : public InterfaceAffichage {
+    private:
+        std::vector<int> iterationsAffichees;
+        int nbAttentes = 0;
+        int arretApresAttentes = -1; // -1 : reste toujours actif
+        bool actif = true;
 
-    void afficher(const Grille& /*grille*/, int iteration) override {
-        iterationsAffichees.push_back(iteration);
-    }
+    public:
+        explicit FauxAffichage(int arretApres = -1) : arretApresAttentes(arretApres) {}
 
-    bool estActif() const override {
-        return actif;
-    }
-
-    void attendreProchaineIteration() override {
-        ++nbAttentes;
-        if (arretApresAttentes >= 0 && nbAttentes >= arretApresAttentes) {
-            actif = false;
+        void afficher(const Grille& /*grille*/, int iteration) override {
+            iterationsAffichees.push_back(iteration);
         }
+
+        bool estActif() const override {
+            return actif;
+        }
+
+        void attendreProchaineIteration() override {
+            ++nbAttentes;
+            if (arretApresAttentes >= 0 && nbAttentes >= arretApresAttentes) {
+                actif = false;
+            }
+        }
+
+        const std::vector<int>& getIterationsAffichees() const {
+            return iterationsAffichees;
+        }
+
+        int getNbAttentes() const {
+            return nbAttentes;
+        }
+    };
+
+    // Teste la boucle principale de Jeu (nombre d'affichages, arrêt sur stabilité, fermeture vue)
+    bool testerOrchestrationJeu() {
+        bool ok = true;
+
+        // 1. Gardes du constructeur de Jeu
+        bool exRegleNulle = false;
+        try {
+            Jeu j(Grille(2, 2), nullptr, std::make_unique<FauxAffichage>(), 3);
+        }
+        catch (const std::invalid_argument&) {
+            exRegleNulle = true;
+        }
+        verifierDetail(exRegleNulle, "Jeu(regle = nullptr) leve std::invalid_argument", ok);
+
+        bool exAffichageNul = false;
+        try {
+            Jeu j(Grille(2, 2), std::make_unique<RegleConway>(), nullptr, 3);
+        }
+        catch (const std::invalid_argument&) {
+            exAffichageNul = true;
+        }
+        verifierDetail(exAffichageNul, "Jeu(affichage = nullptr) leve std::invalid_argument", ok);
+
+        bool exMaxNegatif = false;
+        try {
+            Jeu j(Grille(2, 2), std::make_unique<RegleConway>(), std::make_unique<FauxAffichage>(), -1);
+        }
+        catch (const std::invalid_argument&) {
+            exMaxNegatif = true;
+        }
+        verifierDetail(exMaxNegatif, "Jeu(maxIterations = -1) leve std::invalid_argument", ok);
+
+        // 2. Blinker sur maxIterations = 4 : doit afficher g0..g4 (5 appels) et attendre 4 fois
+        {
+            const Grille blinker = construireGrille(5, 5, { { 2, 1 },{ 2, 2 },{ 2, 3 } });
+            auto faux = std::make_unique<FauxAffichage>();
+            // On conserve un pointeur brut observateur avant de céder la propriété à Jeu via std::move
+            const FauxAffichage* espion = faux.get();
+
+            Jeu jeu(blinker, std::make_unique<RegleConway>(), std::move(faux), 4);
+            jeu.lancer();
+
+            const std::vector<int> attendu = { 0, 1, 2, 3, 4 };
+            verifierDetail(espion->getIterationsAffichees() == attendu,
+                "Blinker (N=4) : afficher appele N+1 fois (iterations 0..4)", ok);
+            verifierDetail(espion->getNbAttentes() == 4,
+                "Blinker (N=4) : attendreProchaineIteration appele exactement N fois", ok);
+        }
+
+        // 3. Cas limite maxIterations = 0 : affiche uniquement g0 sans aucune attente
+        {
+            const Grille blinker = construireGrille(5, 5, { { 2, 1 },{ 2, 2 },{ 2, 3 } });
+            auto faux = std::make_unique<FauxAffichage>();
+            const FauxAffichage* espion = faux.get();
+
+            Jeu jeu(blinker, std::make_unique<RegleConway>(), std::move(faux), 0);
+            jeu.lancer();
+
+            const std::vector<int> attendu = { 0 };
+            verifierDetail(espion->getIterationsAffichees() == attendu,
+                "Cas limite N=0 : afficher appele 1 fois (iteration 0)", ok);
+            verifierDetail(espion->getNbAttentes() == 0,
+                "Cas limite N=0 : aucune attente inutile", ok);
+        }
+
+        // 4. Grille stable (Bloc 2x2) avec N=10 : arrêt dès l'itération 0
+        {
+            const Grille bloc = construireGrille(4, 4, { { 1, 1 },{ 1, 2 },{ 2, 1 },{ 2, 2 } });
+            auto faux = std::make_unique<FauxAffichage>();
+            const FauxAffichage* espion = faux.get();
+
+            Jeu jeu(bloc, std::make_unique<RegleConway>(), std::move(faux), 10);
+            jeu.lancer();
+
+            const std::vector<int> attendu = { 0 };
+            verifierDetail(espion->getIterationsAffichees() == attendu,
+                "Bloc stable (N=10) : arret anticipe apres iteration 0", ok);
+        }
+
+        // 5. Fermeture simulée de la vue : estActif() passe à false après 2 attentes
+        {
+            const Grille blinker = construireGrille(5, 5, { { 2, 1 },{ 2, 2 },{ 2, 3 } });
+            auto faux = std::make_unique<FauxAffichage>(2);
+            const FauxAffichage* espion = faux.get();
+
+            Jeu jeu(blinker, std::make_unique<RegleConway>(), std::move(faux), 10);
+            jeu.lancer();
+
+            const std::vector<int> attendu = { 0, 1 };
+            verifierDetail(espion->getIterationsAffichees() == attendu,
+                "Fermeture vue apres 2 attentes : affiche uniquement iterations 0 et 1", ok);
+            verifierDetail(!espion->estActif(),
+                "Fermeture vue : estActif() est bien false en sortie", ok);
+        }
+
+        return ok;
     }
-
-    const std::vector<int>& getIterationsAffichees() const {
-        return iterationsAffichees;
-    }
-
-    int getNbAttentes() const {
-        return nbAttentes;
-    }
-};
-
-bool testerOrchestrationJeu() {
-    bool ok = true;
-
-    // 1. Gardes du constructeur de Jeu
-    bool exRegleNulle = false;
-    try {
-        Jeu j(Grille(2, 2), nullptr, std::make_unique<FauxAffichage>(), 3);
-    }
-    catch (const std::invalid_argument&) {
-        exRegleNulle = true;
-    }
-    verifierDetail(exRegleNulle, "Jeu(regle = nullptr) leve std::invalid_argument", ok);
-
-    bool exAffichageNul = false;
-    try {
-        Jeu j(Grille(2, 2), std::make_unique<RegleConway>(), nullptr, 3);
-    }
-    catch (const std::invalid_argument&) {
-        exAffichageNul = true;
-    }
-    verifierDetail(exAffichageNul, "Jeu(affichage = nullptr) leve std::invalid_argument", ok);
-
-    bool exMaxNegatif = false;
-    try {
-        Jeu j(Grille(2, 2), std::make_unique<RegleConway>(), std::make_unique<FauxAffichage>(), -1);
-    }
-    catch (const std::invalid_argument&) {
-        exMaxNegatif = true;
-    }
-    verifierDetail(exMaxNegatif, "Jeu(maxIterations = -1) leve std::invalid_argument", ok);
-
-    // 2. Blinker sur maxIterations = 4 : doit afficher g0..g4 (5 appels) et attendre 4 fois
-    {
-        const Grille blinker = construireGrille(5, 5, { { 2, 1 },{ 2, 2 },{ 2, 3 } });
-        auto faux = std::make_unique<FauxAffichage>();
-        const FauxAffichage* espion = faux.get(); // Observateur valide tant que 'jeu' existe
-
-        Jeu jeu(blinker, std::make_unique<RegleConway>(), std::move(faux), 4);
-        jeu.lancer();
-
-        const std::vector<int> attendu = { 0, 1, 2, 3, 4 };
-        verifierDetail(espion->getIterationsAffichees() == attendu,
-            "Blinker (N=4) : afficher appele N+1 fois (iterations 0..4)", ok);
-        verifierDetail(espion->getNbAttentes() == 4,
-            "Blinker (N=4) : attendreProchaineIteration appele exactement N fois", ok);
-    }
-
-    // 3. Cas limite maxIterations = 0 : affiche uniquement g0 sans aucune attente
-    {
-        const Grille blinker = construireGrille(5, 5, { { 2, 1 },{ 2, 2 },{ 2, 3 } });
-        auto faux = std::make_unique<FauxAffichage>();
-        const FauxAffichage* espion = faux.get();
-
-        Jeu jeu(blinker, std::make_unique<RegleConway>(), std::move(faux), 0);
-        jeu.lancer();
-
-        const std::vector<int> attendu = { 0 };
-        verifierDetail(espion->getIterationsAffichees() == attendu,
-            "Cas limite N=0 : afficher appele 1 fois (iteration 0)", ok);
-        verifierDetail(espion->getNbAttentes() == 0,
-            "Cas limite N=0 : aucune attente inutile", ok);
-    }
-
-    // 4. Grille stable (Bloc 2x2) avec N=10 : arrêt dès l'itération 0
-    {
-        const Grille bloc = construireGrille(4, 4, { { 1, 1 },{ 1, 2 },{ 2, 1 },{ 2, 2 } });
-        auto faux = std::make_unique<FauxAffichage>();
-        const FauxAffichage* espion = faux.get();
-
-        Jeu jeu(bloc, std::make_unique<RegleConway>(), std::move(faux), 10);
-        jeu.lancer();
-
-        const std::vector<int> attendu = { 0 };
-        verifierDetail(espion->getIterationsAffichees() == attendu,
-            "Bloc stable (N=10) : arret anticipe apres iteration 0", ok);
-    }
-
-    // 5. Fermeture simulée de la vue : estActif() passe à false après 2 attentes
-    {
-        const Grille blinker = construireGrille(5, 5, { { 2, 1 },{ 2, 2 },{ 2, 3 } });
-        auto faux = std::make_unique<FauxAffichage>(2);
-        const FauxAffichage* espion = faux.get();
-
-        Jeu jeu(blinker, std::make_unique<RegleConway>(), std::move(faux), 10);
-        jeu.lancer();
-
-        const std::vector<int> attendu = { 0, 1 };
-        verifierDetail(espion->getIterationsAffichees() == attendu,
-            "Fermeture vue apres 2 attentes : affiche uniquement iterations 0 et 1", ok);
-        verifierDetail(!espion->estActif(),
-            "Fermeture vue : estActif() est bien false en sortie", ok);
-    }
-
-    return ok;
-}
+} // namespace
 
 bool TestUnitaire::verifierEvolution(const Grille& grilleInit,
     int nbIter,
@@ -479,12 +490,12 @@ bool TestUnitaire::executerTousLesTests() {
         nbReussis,
         nbTotal);
 
-    std::cout << "=== Bilan : " << nbReussis << " / " << nbTotal << " tests reussis ===\n";
-    return nbReussis == nbTotal;
-
     // 10. Orchestration Jeu (polymorphisme avec FauxAffichage)
     enregistrerResultat("Orchestration Jeu (N+1 affichages, stabilite, fermeture vue)",
         testerOrchestrationJeu(),
         nbReussis,
         nbTotal);
+
+    std::cout << "=== Bilan : " << nbReussis << " / " << nbTotal << " tests reussis ===\n";
+    return nbReussis == nbTotal;
 }

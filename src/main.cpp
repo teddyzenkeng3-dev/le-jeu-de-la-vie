@@ -20,6 +20,7 @@
 namespace fs = std::filesystem;
 
 namespace {
+    // Plafonds pour éviter qu'une génération aléatoire ne sature la RAM
     constexpr int MAX_DIMENSION_ALEATOIRE = 10000;
     constexpr long long MAX_CELLULES_ALEATOIRE = 1000000;
 
@@ -31,6 +32,7 @@ namespace {
             << "  " << nomProgramme << " <fichier_grille> sfml <nb_iterations> [delai_ms]\n";
     }
 
+    // Parse un entier >= 0. On vérifie 'pos' car std::stoi("12abc") renverrait 12 sans lever d'exception
     int parserEntierPositifOuNul(const std::string& texte, const std::string& nomParametre) {
         std::size_t pos = 0;
         int valeur = 0;
@@ -46,6 +48,8 @@ namespace {
         return valeur;
     }
 
+    // Calcule la taille en pixels d'une cellule pour que la fenêtre SFML tienne autour de 800x600
+    // On borne entre 2 px (grandes grilles) et 80 px (petites grilles) pour garder un rendu lisible
     int calculerTailleCellule(int lignes, int colonnes) {
         constexpr int LARGEUR_CIBLE_PX = 800;
         constexpr int HAUTEUR_CIBLE_PX = 600;
@@ -54,6 +58,7 @@ namespace {
         return std::clamp(std::min(tailleParCol, tailleParLigne), 2, 80);
     }
 
+    // Instancie les composants (grille, règle, affichage) et lance le moteur de simulation
     void executerSimulation(const std::string& cheminFichier,
         const std::string& mode,
         int maxIterations,
@@ -65,6 +70,7 @@ namespace {
             const std::string dossierSortie = GestionFichier::creerDossierSortie(cheminFichier);
             auto affichage = std::make_unique<AffichageConsole>();
 
+            // std::move transfère la propriété des unique_ptr et évite de copier toute la grille
             Jeu jeu(std::move(grille),
                 std::move(regle),
                 std::move(affichage),
@@ -89,7 +95,9 @@ namespace {
         }
     }
 
+    // Génère une grille aléatoire via un tirage de Bernoulli selon la densité demandée (en %)
     Grille genererGrilleAleatoire(int lignes, int colonnes, int densitePourcent) {
+        // Cast en long long pour éviter un dépassement d'entier sur lignes * colonnes
         const long long nbCellules =
             static_cast<long long>(lignes) * static_cast<long long>(colonnes);
         if (nbCellules > MAX_CELLULES_ALEATOIRE) {
@@ -105,6 +113,7 @@ namespace {
         for (int l = 0; l < lignes; ++l) {
             for (int c = 0; c < colonnes; ++c) {
                 if (tirage(generateur)) {
+                    // Toutes les cellules vivantes partagent la même instance immuable (pattern Flyweight)
                     grille.setCellule(l, c, EtatVivant::instance());
                 }
             }
@@ -131,10 +140,12 @@ namespace {
         return fs::path("data/grilles");
     }
 
+    // Parcourt le dossier de grilles et retourne la liste triée des fichiers .txt
     std::vector<fs::path> listerGrillesDisponibles() {
         const fs::path dossier = trouverDossierGrilles();
         std::vector<fs::path> fichiers;
 
+        // On passe un std::error_code aux appels filesystem pour ne pas lever d'exception si le dossier est absent
         std::error_code ec;
         if (fs::exists(dossier, ec) && fs::is_directory(dossier, ec)) {
             for (const auto& entree : fs::directory_iterator(dossier, ec)) {
@@ -155,6 +166,7 @@ namespace {
         return static_cast<bool>(std::getline(std::cin, sortie));
     }
 
+    // Demande un entier >= 0 ; si l'utilisateur appuie juste sur Entrée, on garde valeurParDefaut
     bool demanderEntier(const std::string& invite, int valeurParDefaut, int& resultat) {
         while (true) {
             std::string saisie;
@@ -193,6 +205,7 @@ namespace {
         }
     }
 
+    // Affiche les grilles disponibles dans data/grilles ou permet de saisir un chemin libre
     bool demanderFichierGrille(std::string& cheminResultat) {
         const std::vector<fs::path> grilles = listerGrillesDisponibles();
 
@@ -224,6 +237,7 @@ namespace {
         if (!lireLigne("Chemin du fichier grille (.txt) : ", chemin)) {
             return false;
         }
+        // Retire les guillemets ajoutés automatiquement lors d'un glisser-déposer dans le terminal Windows
         if (chemin.size() >= 2 && chemin.front() == '"' && chemin.back() == '"') {
             chemin = chemin.substr(1, chemin.size() - 2);
         }
@@ -256,6 +270,7 @@ namespace {
         return true;
     }
 
+    // Menu principal affiché lorsqu'aucun argument n'est fourni en ligne de commande
     int lancerModeInteractif() {
         while (true) {
             std::cout << "\n====================================\n"
@@ -304,6 +319,7 @@ namespace {
                     if (nomFichier.empty()) {
                         nomFichier = "aleatoire.txt";
                     }
+                    // .filename() isole le nom seul pour empêcher d'écrire hors de data/grilles (ex: "../test")
                     fs::path nomPropre = fs::path(nomFichier).filename();
                     if (nomPropre.empty()) {
                         nomPropre = "aleatoire.txt";
@@ -337,6 +353,7 @@ namespace {
 } // namespace
 
 int main(int argc, char* argv[]) {
+    // Try/catch global pour intercepter toute erreur d'E/S, de format ou d'argument proprement
     try {
         if (argc == 1) {
             return lancerModeInteractif();
